@@ -1,0 +1,69 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BillWise AI — Smart UPI & Receipt Splitter</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f1f5f9; margin: 0; padding: 2rem; }
+    .container { max-width: 800px; margin: auto; }
+    .card { background: #1e293b; padding: 1.5rem; border-radius: 12px; margin-bottom: 1.5rem; }
+    textarea, input, button { width: 100%; padding: 0.75rem; margin-top: 0.5rem; border-radius: 8px; border: none; box-sizing: border-box; }
+    textarea, input { background: #0f172a; color: #f8fafc; border: 1px solid #334155; }
+    button { background: #3b82f6; color: white; font-weight: 600; cursor: pointer; margin-top: 1rem; }
+    button:hover { background: #2563eb; }
+    .expense-item { display: flex; justify-content: space-between; padding: 0.75rem 0; border-bottom: 1px solid #334155; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>BillWise AI</h1>
+    <div class="card">
+      <h3>Paste UPI SMS or Receipt Text</h3>
+      <textarea id="rawText" rows="3" placeholder="e.g., Paid Rs. 1250 to Swiggy via UPI on 12-Dec"></textarea>
+      <input id="paidBy" type="text" value="Piyush" placeholder="Paid by" />
+      <button onclick="parseAndAdd()">Parse & Split (5 Members)</button>
+    </div>
+
+    <div class="card">
+      <h3>Group Expenses & Splits</h3>
+      <div id="expenseList">No expenses added yet.</div>
+    </div>
+  </div>
+
+  <script>
+    const members = ["Piyush", "Harsha", "Prasanna", "Nivas", "Preetham"];
+    const expenses = [];
+
+    async function parseAndAdd() {
+      const raw_text = document.getElementById("rawText").value;
+      const paidBy = document.getElementById("paidBy").value || "Piyush";
+      if (!raw_text) return;
+
+      const res = await fetch("http://localhost:8000/parse-text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ raw_text })
+      });
+      const parsed = await res.json();
+      const perHead = (parsed.amount / members.length).toFixed(2);
+
+      expenses.push({ ...parsed, paidBy, perHead });
+      render();
+    }
+
+    function render() {
+      const list = document.getElementById("expenseList");
+      list.innerHTML = expenses.map(e => `
+        <div class="expense-item">
+          <div>
+            <strong>${e.merchant}</strong> (${e.category})<br/>
+            <small>Paid by ${e.paidBy} • ₹${e.perHead} each</small>
+          </div>
+          <strong>₹${e.amount}</strong>
+        </div>
+      `).join("");
+    }
+  </script>
+</body>
+</html>
