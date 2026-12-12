@@ -4,15 +4,22 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BillWise AI — Smart UPI & Receipt Splitter</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     body { font-family: system-ui, sans-serif; background: #0f172a; color: #f1f5f9; margin: 0; padding: 2rem; }
-    .container { max-width: 800px; margin: auto; }
-    .card { background: #1e293b; padding: 1.5rem; border-radius: 12px; margin-bottom: 1.5rem; }
-    textarea, input, button { width: 100%; padding: 0.75rem; margin-top: 0.5rem; border-radius: 8px; border: none; box-sizing: border-box; }
-    textarea, input { background: #0f172a; color: #f8fafc; border: 1px solid #334155; }
+    .container { max-width: 900px; margin: auto; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+    @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: #1e293b; padding: 1.5rem; border-radius: 12px; margin-bottom: 1.5rem; border: 1px solid #334155; }
+    h1 { margin-top: 0; color: #60a5fa; }
+    textarea, select, button { width: 100%; padding: 0.75rem; margin-top: 0.5rem; border-radius: 8px; border: none; box-sizing: border-box; font-size: 0.95rem; }
+    textarea, select { background: #0f172a; color: #f8fafc; border: 1px solid #334155; }
     button { background: #3b82f6; color: white; font-weight: 600; cursor: pointer; margin-top: 1rem; }
     button:hover { background: #2563eb; }
-    .expense-item { display: flex; justify-content: space-between; padding: 0.75rem 0; border-bottom: 1px solid #334155; }
+    .expense-item, .balance-item { display: flex; justify-content: space-between; padding: 0.75rem 0; border-bottom: 1px solid #334155; }
+    .badge { background: #1d4ed8; color: #e0e7ff; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem; margin-left: 0.4rem; }
+    .positive { color: #4ade80; font-weight: 600; }
+    .negative { color: #f87171; font-weight: 600; }
   </style>
 </head>
 <body>
@@ -21,49 +28,116 @@
     <div class="card">
       <h3>Paste UPI SMS or Receipt Text</h3>
       <textarea id="rawText" rows="3" placeholder="e.g., Paid Rs. 1250 to Swiggy via UPI on 12-Dec"></textarea>
-      <input id="paidBy" type="text" value="Piyush" placeholder="Paid by" />
-      <button onclick="parseAndAdd()">Parse & Split (5 Members)</button>
+      <select id="paidBy">
+        <option value="Piyush">Paid by: Piyush</option>
+        <option value="Harsha">Paid by: Harsha</option>
+        <option value="Prasanna">Paid by: Prasanna</option>
+        <option value="Nivas">Paid by: Nivas</option>
+        <option value="Preetham">Paid by: Preetham</option>
+      </select>
+      <button onclick="parseAndAdd()">Parse via AI & Save to Backend</button>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Group Expenses</h3>
+        <div id="expenseList">No expenses added yet.</div>
+      </div>
+
+      <div class="card">
+        <h3>Net Balances (5 Members)</h3>
+        <div id="balanceList">Add an expense to see balances.</div>
+      </div>
     </div>
 
     <div class="card">
-      <h3>Group Expenses & Splits</h3>
-      <div id="expenseList">No expenses added yet.</div>
+      <h3>Spend by Category</h3>
+      <canvas id="spendChart" height="100"></canvas>
     </div>
   </div>
 
   <script>
+    const API_URL = "http://localhost:8080/api/expenses";
     const members = ["Piyush", "Harsha", "Prasanna", "Nivas", "Preetham"];
-    const expenses = [];
+    let expenses = [];
+    let chart = null;
+
+    async function loadExpenses() {
+      const res = await fetch(API_URL);
+      expenses = await res.json();
+      render();
+    }
 
     async function parseAndAdd() {
-      const raw_text = document.getElementById("rawText").value;
-      const paidBy = document.getElementById("paidBy").value || "Piyush";
+      const raw_text = document.getElementById("rawText").value.trim();
+      const paidBy = document.getElementById("paidBy").value;
       if (!raw_text) return;
 
-      const res = await fetch("http://localhost:8000/parse-text", {
+      const res = await fetch(`${API_URL}/parse`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ raw_text })
+        body: JSON.stringify({ raw_text, paidBy, memberCount: members.length })
       });
-      const parsed = await res.json();
-      const perHead = (parsed.amount / members.length).toFixed(2);
-
-      expenses.push({ ...parsed, paidBy, perHead });
+      const saved = await res.json();
+      expenses.push(saved);
+      document.getElementById("rawText").value = "";
       render();
     }
 
     function render() {
       const list = document.getElementById("expenseList");
-      list.innerHTML = expenses.map(e => `
-        <div class="expense-item">
-          <div>
-            <strong>${e.merchant}</strong> (${e.category})<br/>
-            <small>Paid by ${e.paidBy} • ₹${e.perHead} each</small>
+      if (!expenses.length) {
+        list.innerHTML = "No expenses added yet.";
+      } else {
+        list.innerHTML = expenses.map(e => `
+          <div class="expense-item">
+            <div>
+              <strong>${e.merchant}</strong><span class="badge">${e.category}</span><br/>
+              <small>Paid by ${e.paidBy} • ₹${e.perHead} each</small>
+            </div>
+            <strong>₹${e.amount}</strong>
           </div>
-          <strong>₹${e.amount}</strong>
-        </div>
-      `).join("");
+        `).join("");
+      }
+
+      const balances = Object.fromEntries(members.map(m => [m, 0]));
+      expenses.forEach(e => {
+        if (balances[e.paidBy] !== undefined) balances[e.paidBy] += e.amount;
+        members.forEach(m => balances[m] -= e.perHead);
+      });
+
+      document.getElementById("balanceList").innerHTML = members.map(m => {
+        const val = balances[m].toFixed(2);
+        const cls = val >= 0 ? "positive" : "negative";
+        const label = val >= 0 ? `Gets ₹${val}` : `Owes ₹${Math.abs(val).toFixed(2)}`;
+        return `<div class="balance-item"><span>${m}</span><span class="${cls}">${label}</span></div>`;
+      }).join("");
+
+      const catTotals = {};
+      expenses.forEach(e => {
+        catTotals[e.category] = (catTotals[e.category] || 0) + e.amount;
+      });
+
+      const ctx = document.getElementById("spendChart").getContext("2d");
+      if (chart) chart.destroy();
+      chart = new Chart(ctx, {
+        type: "bar",
+        data: {
+          labels: Object.keys(catTotals),
+          datasets: [{
+            label: "Total Spend (₹)",
+            data: Object.values(catTotals),
+            backgroundColor: ["#3b82f6", "#10b981", "#f59e0b", "#8b5cf6"]
+          }]
+        },
+        options: {
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, ticks: { color: "#cbd5e1" } }, x: { ticks: { color: "#cbd5e1" } } }
+        }
+      });
     }
+
+    loadExpenses();
   </script>
 </body>
 </html>
